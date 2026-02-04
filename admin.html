@@ -154,13 +154,13 @@
           <!-- email removed per requirement: do not use email -->
           <div class="grid grid-cols-2 gap-2">
             <div><label class="block text-sm font-medium text-gray-700">เลขประจำตัว</label><input id="edit-user-studentId" class="w-full px-3 py-2 border rounded-lg"></div>
-            <div><label class="block text-sm font-medium text-gray-700">เลขที่</label><input id="edit-user-seat" class="w-full px-3 py-2 border rounded-lg"></div>
+            <div id="edit-user-seat-group"><label class="block text-sm font-medium text-gray-700">เลขที่</label><input id="edit-user-seat" class="w-full px-3 py-2 border rounded-lg"></div>
           </div>
           <div class="grid grid-cols-3 gap-2">
-            <div><label class="block text-sm font-medium text-gray-700">ชั้น</label><input id="edit-user-level" class="w-full px-3 py-2 border rounded-lg"></div>
-            <div><label class="block text-sm font-medium text-gray-700">ห้อง</label><input id="edit-user-room" class="w-full px-3 py-2 border rounded-lg"></div>
+            <div id="edit-user-level-group"><label class="block text-sm font-medium text-gray-700">ชั้น</label><input id="edit-user-level" class="w-full px-3 py-2 border rounded-lg"></div>
+            <div id="edit-user-room-group"><label class="block text-sm font-medium text-gray-700">ห้อง</label><input id="edit-user-room" class="w-full px-3 py-2 border rounded-lg"></div>
             <div><label class="block text-sm font-medium text-gray-700">บทบาท</label>
-              <select id="edit-user-role" class="w-full px-3 py-2 border rounded-lg">
+              <select id="edit-user-role" class="w-full px-3 py-2 border rounded-lg" onchange="toggleUserFieldsByRole()">
                 <option value="student">student</option>
                 <option value="admin">admin</option>
               </select>
@@ -230,8 +230,8 @@
       <div class="bg-white rounded-xl p-5 shadow-sm border border-gray-100 card-hover transition-all">
        <div class="flex items-center justify-between">
         <div>
-         <p class="text-gray-500 text-sm">จำนวนการสมัคร</p>
-         <p id="stat-registered" class="text-3xl font-bold text-green-600">0</p>
+         <p class="text-gray-500 text-sm">นักเรียนที่ยังไม่ได้สมัคร</p>
+         <p id="stat-not-registered" class="text-3xl font-bold text-green-600">0</p>
         </div>
         <div class="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center text-2xl">
          ✅
@@ -394,6 +394,11 @@
               <div>
                 <label class="block text-sm font-medium text-gray-700 mb-2">วันที่/เวลา ปิดรับสมัคร</label>
                 <input type="datetime-local" id="settings-close" class="w-full px-4 py-2 border border-gray-300 rounded-lg" />
+              </div>
+            </div>
+            <div id="admin-registration-countdown" class="mb-2 text-sm text-gray-700 hidden" role="status" aria-live="polite">
+              <div class="bg-blue-50 border-l-4 border-blue-400 p-3 rounded-lg">
+                <p id="admin-registration-countdown-text" class="text-blue-700 text-sm font-medium"></p>
               </div>
             </div>
             <div class="flex gap-2 justify-end pt-3">
@@ -659,10 +664,11 @@
           });
         }
         window.__admin_users = users; // store globally for rendering
+        console.log('Users loaded:', users.length, users);
         renderUsersList();
         // Update dashboard statistics when users change
         updateDashboardStatistics();
-        console.log('Users loaded:', users.length);
+        updateDashboard();
       });
 
       // Load settings (announcement, registration window)
@@ -680,6 +686,8 @@
         } catch (e) {
           // ignore
         }
+        // Start admin countdown UI
+        startAdminRegistrationCountdown();
       });
     }
 
@@ -880,11 +888,10 @@
     // Update dashboard
     function updateDashboard() {
       const totalClubs = clubs.length;
-      const registeredStudents = registrations.length;
-      
+
       let availableClubs = 0;
       let fullClubs = 0;
-      
+
       clubs.forEach(club => {
         const memberCount = registrations.filter(r => r.club_id === club.__backendId).length;
         const available = (club.max_members || 30) - memberCount;
@@ -892,9 +899,27 @@
         else fullClubs++;
       });
 
+      // Compute registered / not-registered using users data
+      const users = window.__admin_users || [];
+      // Count only STUDENT users (exclude admins)
+      const totalStudents = users.filter(u => (u.role || 'student') === 'student').length;
+      const registeredUnique = new Set(registrations.map(r => String(r.student_id || r.studentId || '')).filter(Boolean)).size;
+      const notRegistered = Math.max(0, totalStudents - registeredUnique);
+
+      // Debug log
+      console.log('Dashboard Debug:', {
+        totalStudents,
+        registeredUnique,
+        notRegistered,
+        totalUsers: users.length,
+        allUserRoles: users.map(u => ({ id: u.studentId, role: u.role })),
+        registrationsCount: registrations.length,
+        registrationStudentIds: registrations.map(r => r.student_id || r.studentId)
+      });
+
       document.getElementById('stat-clubs').textContent = totalClubs;
-      document.getElementById('stat-total-students').textContent = registeredStudents;
-      document.getElementById('stat-registered').textContent = registeredStudents;
+      document.getElementById('stat-total-students').textContent = registeredUnique; // นักเรียนสมัครแล้ว (unique)
+      document.getElementById('stat-not-registered').textContent = notRegistered; // นักเรียนที่ยังไม่ได้สมัคร
       document.getElementById('stat-available').textContent = availableClubs;
       document.getElementById('stat-full').textContent = fullClubs;
 
@@ -1201,71 +1226,6 @@
       }).join('');
     }
 
-    // Render registrations table
-    function renderRegistrationsTable() {
-      const filterClub = document.getElementById('filter-club').value;
-      const searchTerm = document.getElementById('search-student').value.toLowerCase();
-      
-      let filtered = registrations;
-      
-      if (filterClub) {
-        filtered = filtered.filter(r => r.club_id === filterClub);
-      }
-      
-      if (searchTerm) {
-        filtered = filtered.filter(r => 
-          (r.student_name || '').toLowerCase().includes(searchTerm) ||
-          (r.student_id || '').toLowerCase().includes(searchTerm)
-        );
-      }
-
-      document.getElementById('registration-count').textContent = `${filtered.length} รายการ`;
-
-      const tbody = document.getElementById('registrations-table');
-      
-      if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-gray-500">ไม่พบข้อมูล</td></tr>';
-        return;
-      }
-
-      tbody.innerHTML = filtered.map((reg, index) => {
-        const club = clubs.find(c => c.__backendId === reg.club_id);
-        const dateObj = reg.registered_at ? new Date(reg.registered_at) : null;
-        const date = dateObj ? `${dateObj.getDate()}/${dateObj.getMonth() + 1}` : '-';
-        
-        return `
-          <tr class="border-b border-gray-100 hover:bg-gray-50">
-            <td class="px-4 py-3 text-gray-600">${index + 1}</td>
-            <td class="px-4 py-3 font-medium text-gray-800">${reg.student_id || '-'}</td>
-            <td class="px-4 py-3 text-gray-800">${reg.student_name || '-'}</td>
-            <td class="px-4 py-3 text-gray-600">${reg.student_class || '-'}</td>
-            <td class="px-4 py-3">
-              <span class="px-2 py-1 bg-indigo-100 text-indigo-700 rounded-full text-sm">${club?.name || 'ไม่พบชุมนุม'}</span>
-            </td>
-            <td class="px-4 py-3 text-gray-500 text-sm">${date}</td>
-            <td class="px-4 py-3">
-              <button onclick="confirmDeleteRegistration('${reg.__backendId}')" class="p-1 text-red-500 hover:bg-red-100 rounded transition-colors" title="ลบ">
-                🗑️
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    // Update club selects
-    function updateClubSelects() {
-      const options = clubs.map(club => {
-        const memberCount = registrations.filter(r => r.club_id === club.__backendId).length;
-        const maxMembers = club.max_members || 30;
-        const isFull = memberCount >= maxMembers;
-        
-        return `<option value="${club.__backendId}" ${isFull ? 'disabled' : ''}>${club.name || 'ไม่ระบุชื่อ'} (${memberCount}/${maxMembers})${isFull ? ' - เต็ม' : ''}</option>`;
-      }).join('');
-
-      document.getElementById('filter-club').innerHTML = '<option value="">ทั้งหมด</option>' + options;
-    }
-
     // Users management functions
     // NOTE: realtime listener in loadAllData() already updates users; no manual refresh needed.
 
@@ -1324,6 +1284,11 @@
         const classRoom = (u.level && u.room) ? `${u.level}/${u.room}` : (u.student_class || '-');
         const seat = u.seat || u.number || u.no || '-';
 
+        // ถ้าเป็น admin ไม่แสดงชั้น/ห้อง/เลขที่
+        const infoText = role === 'admin'
+          ? `รหัส: ${escapeHtml(studentId)}`
+          : `รหัส: ${escapeHtml(studentId)} • ชั้น/ห้อง: ${escapeHtml(classRoom)} • เลขที่: ${escapeHtml(seat)}`;
+
         return `
           <div class="flex items-center justify-between gap-4 p-3 bg-gray-50 rounded-lg">
             <div>
@@ -1331,7 +1296,7 @@
                 <div class="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 font-semibold">${escapeHtml((u.firstname||'').charAt(0) || 'U')}</div>
                 <div>
                   <p class="font-semibold text-gray-800">${escapeHtml(name)}</p>
-                  <p class="text-xs text-gray-500">รหัส: ${escapeHtml(studentId)} • ชั้น/ห้อง: ${escapeHtml(classRoom)} • เลขที่: ${escapeHtml(seat)}</p>
+                  <p class="text-xs text-gray-500">${infoText}</p>
                 </div>
               </div>
             </div>
@@ -1438,6 +1403,7 @@
       document.getElementById('edit-user-seat').value = user.seat || user.number || user.no || '';
       document.getElementById('edit-user-role').value = user.role || 'student';
       document.getElementById('edit-user-modal').classList.remove('hidden');
+      toggleUserFieldsByRole(); // Call this to set initial visibility
     }
 
     function closeEditUserModal() {
@@ -1470,6 +1436,22 @@
       }
     }
 
+    function toggleUserFieldsByRole() {
+      var role = document.getElementById('edit-user-role').value;
+      var levelGroup = document.getElementById('edit-user-level-group');
+      var roomGroup = document.getElementById('edit-user-room-group');
+      var seatGroup = document.getElementById('edit-user-seat-group');
+      if (role === 'admin') {
+        if (levelGroup) levelGroup.style.display = 'none';
+        if (roomGroup) roomGroup.style.display = 'none';
+        if (seatGroup) seatGroup.style.display = 'none';
+      } else {
+        if (levelGroup) levelGroup.style.display = '';
+        if (roomGroup) roomGroup.style.display = '';
+        if (seatGroup) seatGroup.style.display = '';
+      }
+    }
+
     async function deleteUser(uid) {
       const user = (window.__admin_users || []).find(u => u.uid === uid);
       if (!user) return showToast('ไม่พบผู้ใช้', 'error');
@@ -1480,21 +1462,26 @@
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'ใช่, ลบ',
-        cancelButtonText: 'ยกเลิก'
+        cancelButtonText: 'ยกเลิก',
+        confirmButtonColor: '#dc2626'
       }).then(async (res) => {
         if (!res.isConfirmed) return;
+        
         try {
-          // Remove related registrations by matching studentId if available
+          // 1. ลบ registrations ของนักเรียนคนนี้
           const studentId = user.studentId || user.student_id || null;
           if (studentId) {
             const regs = registrations.filter(r => (r.student_id || '').toString() === studentId.toString());
             for (const r of regs) {
-              if (r.__backendId) await db.ref('registrations/' + r.__backendId).remove();
+              if (r.__backendId) {
+                await db.ref('registrations/' + r.__backendId).remove();
+              }
             }
           }
 
-          // Remove user node (note: does NOT delete from Firebase Auth)
+          // 2. ลบจาก Realtime Database
           await db.ref('users/' + uid).remove();
+          
           showToast('ลบบัญชีผู้ใช้เรียบร้อย', 'success');
         } catch (err) {
           console.error('deleteUser error', err);
@@ -1855,6 +1842,60 @@
       document.addEventListener('DOMContentLoaded', checkAdminAccess);
     } else {
       checkAdminAccess();
+    }
+
+    // Admin registration countdown helpers
+    let __adminRegistrationInterval = null;
+    function startAdminRegistrationCountdown() {
+      if (__adminRegistrationInterval) clearInterval(__adminRegistrationInterval);
+      updateAdminRegistrationCountdown();
+      __adminRegistrationInterval = setInterval(updateAdminRegistrationCountdown, 1000);
+    }
+
+    function updateAdminRegistrationCountdown() {
+      const el = document.getElementById('admin-registration-countdown');
+      const txt = document.getElementById('admin-registration-countdown-text');
+      if (!el || !txt) return;
+      const settings = window.__settings || {};
+      const now = Date.now();
+      const regOpen = settings.registration_open || null;
+      const regClose = settings.registration_close || null;
+
+      const dtOpts = { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+      if (regOpen && now < regOpen) {
+        const diff = regOpen - now;
+        const openStr = new Date(regOpen).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `⏳ การรับสมัครจะเริ่มใน ${formatDuration(diff)} (เปิด: ${openStr})`;
+        el.classList.remove('hidden');
+      } else if (regClose && now < regClose && (!regOpen || now >= regOpen)) {
+        const diff = regClose - now;
+        const closeStr = new Date(regClose).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `🟢 รับสมัครกำลังเปิด — ปิดใน ${formatDuration(diff)} (ปิด: ${closeStr})`;
+        el.classList.remove('hidden');
+      } else if (regClose && now >= regClose) {
+        const closeStr = new Date(regClose).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `🔒 การรับสมัครปิดแล้ว (ปิด: ${closeStr})`;
+        el.classList.remove('hidden');
+      } else if (regOpen && !regClose) {
+        const openStr = new Date(regOpen).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `⏳ การรับสมัครจะเริ่มใน ${formatDuration(regOpen - now)} (เปิด: ${openStr})`;
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+
+    function formatDuration(ms) {
+      if (!ms || ms <= 0) return '0 วินาที';
+      const s = Math.floor(ms / 1000);
+      const days = Math.floor(s / 86400);
+      const hours = Math.floor((s % 86400) / 3600);
+      const minutes = Math.floor((s % 3600) / 60);
+      const seconds = s % 60;
+      if (days > 0) return `${days} วัน ${hours} ชม.`;
+      if (hours > 0) return `${hours} ชม. ${minutes} นาที`;
+      if (minutes > 0) return `${minutes} นาที ${seconds} วินาที`;
+      return `${seconds} วินาที`;
     }
 
     // Save settings handler

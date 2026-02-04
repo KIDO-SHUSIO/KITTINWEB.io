@@ -158,9 +158,15 @@
       }
     }
   </style>
+  <style>
+    /* Skip link visible on focus for accessibility */
+    .skip-link { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+    .skip-link:focus { position: static; width: auto; height: auto; left: 0; background: white; padding: 8px 12px; z-index: 50; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); }
+  </style>
   <style>@view-transition { navigation: auto; }</style>
  </head>
  <body class="h-full bg-gray-50">
+  <a href="#club-grid" class="skip-link">ข้ามไปยังรายการชุมนุม</a>
   <div id="app" class="h-full overflow-auto"><!-- Main Dashboard -->
    <div id="main-page" class="min-h-full decorative-bg"><!-- Header -->
     <header class="shadow-sm sticky top-0 z-50" style="background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);">
@@ -188,13 +194,20 @@
      <p class="text-white/90" style="text-shadow: 0 1px 2px rgba(0,0,0,0.35);">ค้นหาชุมนุมจากหมวดหมู่กลุ่มสาระต่างๆ</p>
     </div><!-- Search Bar -->
     <!-- Announcement (from settings) -->
-    <div id="system-announcement" class="mb-6 hidden">
+    <div id="system-announcement" class="mb-6 hidden" role="region" aria-live="polite">
       <div class="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-lg">
         <p id="system-announcement-text" class="text-yellow-800 text-sm"></p>
       </div>
     </div>
+
+    <!-- Registration countdown / status -->
+    <div id="registration-countdown" class="mb-4 hidden" role="status" aria-live="polite">
+      <div class="bg-blue-50 border-l-4 border-blue-400 p-3 rounded-lg">
+        <p id="registration-countdown-text" class="text-blue-700 text-sm font-medium"></p>
+      </div>
+    </div>
      <div class="mb-8">
-      <div class="relative"><input type="text" id="search-input" oninput="handleSearch()" class="w-full px-6 py-4 pl-14 rounded-2xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all outline-none text-lg" placeholder="🔍 ค้นหาชุมนุม...">
+      <div class="relative"><input type="text" id="search-input" aria-label="ค้นหาชุมนุม" oninput="handleSearch()" class="w-full px-6 py-4 pl-14 rounded-2xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all outline-none text-lg" placeholder="🔍 ค้นหาชุมนุม...">
        <svg class="w-6 h-6 text-gray-400 absolute left-5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
        </svg>
       </div>
@@ -365,6 +378,7 @@
           window.__settings = snap.val() || {};
           updateAnnouncementUI();
           renderClubs();
+          startRegistrationCountdown();
         });
 
       db.ref('registrations').on('value', (snap) => {
@@ -385,6 +399,12 @@
 
     function getStudentRegistration(studentId) {
       return registrations.find(r => r.student_id === studentId);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, function (s) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s];
+      });
     }
 
     function updateUserUI() {
@@ -491,7 +511,7 @@
         const colorClass = categoryColors[club.category] || 'from-blue-500 to-blue-600';
 
         return `
-          <div class="bg-white rounded-2xl shadow-lg overflow-hidden card-hover cursor-pointer" onclick="showClubDetail('${club.id}')">
+          <div class="bg-white rounded-2xl shadow-lg overflow-hidden card-hover cursor-pointer" onclick="showClubDetail('${club.id}')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){ showClubDetail('${club.id}'); event.preventDefault(); }" aria-label="เปิดรายละเอียดชุมนุม ${escapeHtml(club.name || 'ไม่ระบุ')}">
             <div class="bg-gradient-to-r ${colorClass} p-6 text-white">
               <div class="text-4xl mb-3">📚</div>
               <h3 class="text-lg font-bold">${club.name || 'ไม่ระบุชื่อ'}</h3>
@@ -511,6 +531,87 @@
           </div>
         `;
       }).join('');
+
+      // After rendering, ensure register button states and accessible attributes are updated
+      updateRegisterButtons();
+    }
+
+    // Update register buttons enable/disable based on registration window
+    function updateRegisterButtons() {
+      const settings = window.__settings || {};
+      const now = Date.now();
+      const regOpen = settings.registration_open || null;
+      const regClose = settings.registration_close || null;
+
+      document.querySelectorAll('[id^="register-btn-"]').forEach(btn => {
+        if ((regOpen && now < regOpen) || (regClose && now > regClose)) {
+          btn.disabled = true;
+          btn.setAttribute('aria-disabled', 'true');
+          if (regOpen && now < regOpen) btn.title = 'ยังไม่เปิดรับสมัคร';
+          else if (regClose && now > regClose) btn.title = 'ปิดรับสมัคร';
+        } else {
+          btn.disabled = false;
+          btn.removeAttribute('aria-disabled');
+          btn.title = '';
+        }
+      });
+    }
+
+    // Registration countdown UI
+    let __registrationCountdownInterval = null;
+    function startRegistrationCountdown() {
+      if (__registrationCountdownInterval) clearInterval(__registrationCountdownInterval);
+      updateRegistrationCountdown();
+      __registrationCountdownInterval = setInterval(updateRegistrationCountdown, 1000);
+    }
+
+    function updateRegistrationCountdown() {
+      const el = document.getElementById('registration-countdown');
+      const txt = document.getElementById('registration-countdown-text');
+      if (!el || !txt) return;
+      const settings = window.__settings || {};
+      const now = Date.now();
+      const regOpen = settings.registration_open || null;
+      const regClose = settings.registration_close || null;
+
+      const dtOpts = { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+      if (regOpen && now < regOpen) {
+        const diff = regOpen - now;
+        const openStr = new Date(regOpen).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `⏳ การรับสมัครจะเริ่มใน ${formatDuration(diff)} (เปิด: ${openStr})`;
+        el.classList.remove('hidden');
+      } else if (regClose && now < regClose && (!regOpen || now >= regOpen)) {
+        const diff = regClose - now;
+        const closeStr = new Date(regClose).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `🟢 รับสมัครกำลังเปิด — ปิดใน ${formatDuration(diff)} (ปิด: ${closeStr})`;
+        el.classList.remove('hidden');
+      } else if (regClose && now >= regClose) {
+        const closeStr = new Date(regClose).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `🔒 การรับสมัครปิดแล้ว (ปิด: ${closeStr})`;
+        el.classList.remove('hidden');
+      } else if (regOpen && !regClose) {
+        const openStr = new Date(regOpen).toLocaleString('th-TH', dtOpts);
+        txt.textContent = `⏳ การรับสมัครจะเริ่มใน ${formatDuration(regOpen - now)} (เปิด: ${openStr})`;
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+
+      // Also update register buttons state
+      updateRegisterButtons();
+    }
+
+    function formatDuration(ms) {
+      if (ms <= 0) return '0 วินาที';
+      const s = Math.floor(ms / 1000);
+      const days = Math.floor(s / 86400);
+      const hours = Math.floor((s % 86400) / 3600);
+      const minutes = Math.floor((s % 3600) / 60);
+      const seconds = s % 60;
+      if (days > 0) return `${days} วัน ${hours} ชม.`;
+      if (hours > 0) return `${hours} ชม. ${minutes} นาที`;
+      if (minutes > 0) return `${minutes} นาที ${seconds} วินาที`;
+      return `${seconds} วินาที`;
     }
 
     // Show announcement from settings

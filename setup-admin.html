@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Setup Admin Account</title>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; }
+        input { display: block; width: 100%; padding: 10px; margin: 10px 0; }
+        button { padding: 10px 20px; background: #007bff; color: white; border: none; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        .message { margin: 20px 0; padding: 10px; border-radius: 5px; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+    <h1>⚙️ Setup Admin Account</h1>
+    
+    <h2>Create Admin User</h2>
+    <input type="text" id="adminId" placeholder="Student ID (e.g., 00001)" maxlength="5">
+    <input type="email" id="adminEmail" placeholder="Email (optional)" value="">
+    <input type="password" id="adminPassword" placeholder="Password" value="admin123">
+    <input type="text" id="adminName" placeholder="Name (e.g., นายกิโด)" value="นายแอดมิน">
+    <button onclick="createAdmin()">Create Admin Account</button>
+    
+    <div id="message"></div>
+
+    <h2>Check Current Data</h2>
+    <button onclick="checkUsers()">Show All Users</button>
+    <button onclick="checkRegistrations()">Show All Registrations</button>
+    
+    <div id="data-output" style="margin-top: 20px; background: #f5f5f5; padding: 10px; border-radius: 5px; white-space: pre-wrap; font-family: monospace; font-size: 12px; max-height: 400px; overflow-y: auto;"></div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyCmDBt1LJLWUEljGQVjYcaJ5FJRm9pcM_k",
+            authDomain: "wedappis.firebaseapp.com",
+            databaseURL: "https://wedappis-default-rtdb.firebaseio.com",
+            projectId: "wedappis",
+            storageBucket: "wedappis.firebasestorage.app",
+            messagingSenderId: "838403173250",
+            appId: "1:838403173250:web:1f5fc5786c6c1104c4bd9b",
+            measurementId: "G-F73HSEZBBW"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.database();
+
+        function showMessage(text, type = 'success') {
+            const msg = document.getElementById('message');
+            msg.className = `message ${type}`;
+            msg.textContent = text;
+        }
+
+        function createAdmin() {
+            const studentId = document.getElementById('adminId').value.trim();
+            const email = document.getElementById('adminEmail').value.trim() || (studentId + '@admin.local');
+            const password = document.getElementById('adminPassword').value;
+            const name = document.getElementById('adminName').value.trim();
+
+            if (!studentId || !name) {
+                showMessage('❌ กรุณากรอกรหัสนักเรียนและชื่อ', 'error');
+                return;
+            }
+
+            console.log('Creating admin:', { studentId, email, name });
+
+            auth.createUserWithEmailAndPassword(email, password)
+                .then((userCredential) => {
+                    const uid = userCredential.user.uid;
+                    console.log('Auth user created:', uid);
+                    
+                    return db.ref('users/' + uid).set({
+                        studentId: studentId,
+                        firstname: name,
+                        lastname: 'Admin',
+                        title: 'นาย',
+                        level: '0',
+                        room: '0',
+                        no: '0',
+                        role: 'admin',
+                        createdAt: firebase.database.ServerValue.TIMESTAMP
+                    });
+                })
+                .then(() => {
+                    showMessage('✅ สร้าง Admin account สำเร็จ! Email: ' + email, 'success');
+                    document.getElementById('adminId').value = '';
+                    document.getElementById('adminPassword').value = '';
+                    document.getElementById('adminName').value = '';
+                })
+                .catch((error) => {
+                    console.error('Error:', error);
+                    showMessage('❌ เกิดข้อผิดพลาด: ' + error.message, 'error');
+                });
+        }
+
+        function checkUsers() {
+            db.ref('users').once('value').then((snapshot) => {
+                const data = snapshot.val();
+                document.getElementById('data-output').textContent = 'USERS:\n' + JSON.stringify(data, null, 2);
+            });
+        }
+
+        function checkRegistrations() {
+            db.ref('registrations').once('value').then((snapshot) => {
+                const data = snapshot.val();
+                document.getElementById('data-output').textContent = 'REGISTRATIONS:\n' + JSON.stringify(data, null, 2);
+            });
+        }
+    </script>
+</body>
+</html>

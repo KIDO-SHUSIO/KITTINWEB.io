@@ -32,7 +32,7 @@ function switchForm(formName) {
 }
 
 // --- 3. แปลงรหัสนักเรียนเป็น Email เทียม (เพื่อไม่ให้ต้องใช้ Gmail จริง) ---
-const DOMAIN_SUFFIX = "@phrapathom.local"; 
+const DOMAIN_SUFFIX = "@phrapathom.ac.th"; 
 function getEmailFromID(studentID) {
     return studentID + DOMAIN_SUFFIX;
 }
@@ -89,7 +89,23 @@ if (registerForm) {
                 });
             })
             .catch((error) => {
-                Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: error.message, confirmButtonColor: '#6d83f2' });
+                let errorMessage = error.message;
+                
+                // จัดการข้อผิดพลาดเฉพาะสำหรับ email ที่ถูกใช้แล้ว
+                if (error.code === 'auth/email-already-in-use') {
+                    errorMessage = 'รหัสนักเรียนนี้ลงทะเบียนไปแล้ว! กรุณาเข้าสู่ระบบหรือใช้รหัสอื่น';
+                } else if (error.code === 'auth/weak-password') {
+                    errorMessage = 'รหัสผ่านอ่อนแอเกินไป (ต้องมี 6 ตัวขึ้นไป)';
+                } else if (error.code === 'auth/invalid-email') {
+                    errorMessage = 'อีเมลไม่ถูกต้อง';
+                }
+                
+                Swal.fire({ 
+                    icon: 'error', 
+                    title: 'ไม่สามารถสมัครสมาชิก', 
+                    text: errorMessage, 
+                    confirmButtonColor: '#6d83f2' 
+                });
             });
     });
 }
